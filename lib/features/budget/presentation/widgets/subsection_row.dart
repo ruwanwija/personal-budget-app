@@ -11,6 +11,8 @@ class SubsectionRow extends StatefulWidget {
     required this.currencyFormat,
     required this.readOnly,
     required this.onValuesChanged,
+    this.actualPresetOptions,
+    this.onEditFinished,
     this.onOpenEntries,
     this.onOpenMeals,
     this.onAddChild,
@@ -22,7 +24,9 @@ class SubsectionRow extends StatefulWidget {
   final SubsectionNode node;
   final CurrencyFormatStyle currencyFormat;
   final bool readOnly;
+  final List<double>? actualPresetOptions;
   final void Function(double? allocated, double? actual) onValuesChanged;
+  final void Function(double allocated, double actual)? onEditFinished;
   final VoidCallback? onOpenEntries;
   final VoidCallback? onOpenMeals;
   final VoidCallback? onAddChild;
@@ -43,6 +47,7 @@ class _SubsectionRowState extends State<SubsectionRow> {
 
   late double _localAllocated;
   late double _localActual;
+  bool _hasPendingEdit = false;
 
   @override
   void initState() {
@@ -53,8 +58,39 @@ class _SubsectionRowState extends State<SubsectionRow> {
       text: CurrencyFormatter.formatCompactInput(_localAllocated),
     );
     _actualCtrl = TextEditingController(
-      text: CurrencyFormatter.formatCompactInput(_localActual),
+      text: _localActual == 0
+          ? '-'
+          : CurrencyFormatter.formatCompactInput(_localActual),
     );
+    _allocatedFocus.addListener(_onFocusChanged);
+    _actualFocus.addListener(_onActualFocusChanged);
+  }
+
+  void _onActualFocusChanged() {
+    if (_actualFocus.hasFocus) {
+      if (_localActual == 0 && _actualCtrl.text == '-') {
+        _actualCtrl.clear();
+      }
+    } else {
+      if (_localActual == 0) {
+        _actualCtrl.text = '-';
+      }
+      _commitEdit();
+    }
+  }
+
+  void _onFocusChanged() {
+    if (!_allocatedFocus.hasFocus && !_actualFocus.hasFocus) {
+      _commitEdit();
+    }
+  }
+
+  void _commitEdit() {
+    if (!_hasPendingEdit) return;
+    _hasPendingEdit = false;
+    _debounce?.cancel();
+    widget.onValuesChanged(_localAllocated, _localActual);
+    widget.onEditFinished?.call(_localAllocated, _localActual);
   }
 
   @override
@@ -68,13 +104,16 @@ class _SubsectionRowState extends State<SubsectionRow> {
     if (!_actualFocus.hasFocus &&
         (widget.node.rawActual - _localActual).abs() > 0.001) {
       _localActual = widget.node.rawActual;
-      _actualCtrl.text = CurrencyFormatter.formatCompactInput(_localActual);
+      _actualCtrl.text = _localActual == 0
+          ? '-'
+          : CurrencyFormatter.formatCompactInput(_localActual);
     }
   }
 
   void _onAllocatedEdited(String raw) {
     final parsed = double.tryParse(raw.trim()) ?? 0.0;
     if (parsed < 0) return;
+    _hasPendingEdit = true;
     setState(() => _localAllocated = parsed);
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 120), () {
@@ -85,6 +124,7 @@ class _SubsectionRowState extends State<SubsectionRow> {
   void _onActualEdited(String raw) {
     final parsed = double.tryParse(raw.trim()) ?? 0.0;
     if (parsed < 0) return;
+    _hasPendingEdit = true;
     setState(() => _localActual = parsed);
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 120), () {
@@ -95,6 +135,8 @@ class _SubsectionRowState extends State<SubsectionRow> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _allocatedFocus.removeListener(_onFocusChanged);
+    _actualFocus.removeListener(_onActualFocusChanged);
     _allocatedCtrl.dispose();
     _actualCtrl.dispose();
     _allocatedFocus.dispose();
@@ -254,6 +296,7 @@ class _SubsectionRowState extends State<SubsectionRow> {
                       const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [NonNegativeDecimalInputFormatter()],
                   onChanged: _onAllocatedEdited,
+                  onFieldSubmitted: (_) => _commitEdit(),
                   style: const TextStyle(fontSize: 13),
                   decoration: const InputDecoration(
                     labelText: 'Allocated',
@@ -268,25 +311,123 @@ class _SubsectionRowState extends State<SubsectionRow> {
               const SizedBox(width: 8),
               Expanded(
                 flex: 3,
-                child: TextFormField(
-                  key: Key('actual_${widget.node.id}'),
-                  controller: _actualCtrl,
-                  focusNode: _actualFocus,
-                  enabled: !widget.readOnly,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  inputFormatters: [NonNegativeDecimalInputFormatter()],
-                  onChanged: _onActualEdited,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
-                    labelText: 'Actual',
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                  ),
-                ),
+                child: widget.node.isFoodLinked
+                    ? InkWell(
+                        onTap: widget.onOpenMeals,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.brandMint.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color:
+                                  AppColors.brandDeepGreen.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Actual (Auto)',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.brandDeepGreen,
+                                ),
+                              ),
+                              Text(
+                                _localActual == 0
+                                    ? '-'
+                                    : CurrencyFormatter.format(
+                                        _localActual,
+                                        style: widget.currencyFormat,
+                                      ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.brandDeepGreen,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : widget.actualPresetOptions != null
+                        ? DropdownButtonFormField<double>(
+                            key: Key('actual_${widget.node.id}'),
+                            initialValue: widget.actualPresetOptions!
+                                    .contains(_localActual)
+                                ? _localActual
+                                : 0.0,
+                            isDense: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Actual',
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                            ),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontSize: 12.5),
+                            items: [
+                              const DropdownMenuItem<double>(
+                                value: 0.0,
+                                child: Text('-'),
+                              ),
+                              ...widget.actualPresetOptions!.map(
+                                (amt) => DropdownMenuItem<double>(
+                                  value: amt,
+                                  child: Text(
+                                    CurrencyFormatter.format(
+                                      amt,
+                                      style: widget.currencyFormat,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: widget.readOnly
+                                ? null
+                                : (val) {
+                                    if (val == null) return;
+                                    setState(() => _localActual = val);
+                                    widget.onValuesChanged(null, val);
+                                    widget.onEditFinished
+                                        ?.call(_localAllocated, val);
+                                  },
+                          )
+                        : TextFormField(
+                            key: Key('actual_${widget.node.id}'),
+                            controller: _actualCtrl,
+                            focusNode: _actualFocus,
+                            enabled: !widget.readOnly,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            inputFormatters: [
+                              NonNegativeDecimalInputFormatter()
+                            ],
+                            onChanged: _onActualEdited,
+                            onFieldSubmitted: (_) => _commitEdit(),
+                            style: const TextStyle(fontSize: 13),
+                            decoration: const InputDecoration(
+                              labelText: 'Actual',
+                              hintText: '-',
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                          ),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -403,7 +544,7 @@ class NestedSubsectionTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Alloc: ${CurrencyFormatter.format(v.allocated, style: currencyFormat)}  •  Actual: ${CurrencyFormatter.format(v.actual, style: currencyFormat)}',
+                      'Alloc: ${CurrencyFormatter.format(v.allocated, style: currencyFormat)}  •  Actual: ${v.actual == 0 ? '-' : CurrencyFormatter.format(v.actual, style: currencyFormat)}',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: Colors.grey.shade700,
                           ),

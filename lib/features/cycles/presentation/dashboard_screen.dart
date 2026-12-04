@@ -8,8 +8,10 @@ import 'package:pfm_budget_app/core/formatting/currency_formatter.dart';
 import 'package:pfm_budget_app/core/providers/app_providers.dart';
 import 'package:pfm_budget_app/features/budget/data/budget_repository.dart';
 import 'package:pfm_budget_app/features/budget/domain/variance_calculator.dart';
+import 'package:pfm_budget_app/features/budget/presentation/widgets/shortfall_reason_box.dart';
 import 'package:pfm_budget_app/features/cycles/domain/cycle_date_calculator.dart';
 import 'package:pfm_budget_app/features/updates/presentation/update_dialog.dart';
+import 'package:pfm_budget_app/features/wealth/domain/wealth_models.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -39,6 +41,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final prefs = ref.watch(preferencesProvider);
     final snapshotAsync = ref.watch(activeBudgetSnapshotProvider);
     final updateResult = ref.watch(updateCheckProvider).valueOrNull;
+    final wealth = ref.watch(wealthProvider);
 
     return Scaffold(
       body: snapshotAsync.when(
@@ -67,14 +70,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 expandedHeight: 165,
                 pinned: true,
                 title: const Text('Personal Budget'),
-                actions: [
-                  IconButton(
-                    tooltip: 'Close & archive cycle',
-                    icon: const Icon(Icons.task_alt_outlined),
-                    onPressed: () =>
-                        _handleCloseCycle(context, ref, snapshot),
-                  ),
-                ],
                 flexibleSpace: FlexibleSpaceBar(
                   background: Container(
                     decoration: const BoxDecoration(
@@ -178,13 +173,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
+                    _MonthlyExpensesCard(
+                      snapshot: snapshot,
+                      wealth: wealth,
+                      currencyFormat: prefs.currencyFormat,
+                      onOpenBudget: () => context.go('/budget'),
+                      onOpenAccounts: () => context.go('/wealth'),
+                    ),
+                    const SizedBox(height: 12),
                     _SalarySummaryCard(
                       snapshot: snapshot,
                       currencyFormat: prefs.currencyFormat,
                       onEditSalary: () =>
                           _showEditSalaryDialog(context, ref, snapshot),
-                      onAddIncome: () =>
-                          _showSupplementaryIncomeSheet(context, ref, snapshot),
                     ),
                     if (snapshot.guardrail.isOverAllocated ||
                         snapshot.guardrail.hasUnallocatedBalance) ...[
@@ -192,34 +193,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       _GuardrailCard(
                         guardrail: snapshot.guardrail,
                         currencyFormat: prefs.currencyFormat,
-                      ),
-                    ],
-                    if (snapshot.shortfall.isShortfallActive) ...[
-                      const SizedBox(height: 12),
-                      Card(
-                        color: AppTheme.varianceBackground(context, -1),
-                        child: ListTile(
-                          leading: const Icon(
-                            Icons.warning_amber_rounded,
-                            color: AppColors.negativeRed,
-                          ),
-                          title: Text(
-                            'Savings Shortfall: ${CurrencyFormatter.format(snapshot.shortfall.shortfallAmount, style: prefs.currencyFormat)}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.negativeRed,
-                            ),
-                          ),
-                          subtitle: Text(
-                            snapshot.shortfall.reasonText.trim().isEmpty
-                                ? 'Tap to record shortfall reason (required before closing cycle).'
-                                : snapshot.shortfall.reasonText,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => context.go('/budget'),
-                        ),
                       ),
                     ],
                     const SizedBox(height: 16),
@@ -244,16 +217,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       _CategoryProgressCard(
                         category: cat,
                         currencyFormat: prefs.currencyFormat,
-                        onTap: () => context.go('/budget'),
+                        onTap: () => context
+                            .go('/budget?category=${cat.type.storageKey}'),
                       ),
                       const SizedBox(height: 10),
                     ],
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: () => _handleCloseCycle(context, ref, snapshot),
-                      icon: const Icon(Icons.archive_outlined),
-                      label: const Text('Finalize Cycle & Start Next Period'),
-                    ),
                   ],
                 ),
               ),
@@ -317,140 +285,30 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
   }
 
-  Future<void> _showSupplementaryIncomeSheet(
-    BuildContext context,
-    WidgetRef ref,
-    CycleBudgetSnapshot snapshot,
-  ) async {
-    final labelCtrl = TextEditingController();
-    final amountCtrl = TextEditingController();
-    final prefs = ref.read(preferencesProvider);
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(
-          left: 16,
-          right: 16,
-          top: 16,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Supplementary Income',
-              style: Theme.of(ctx)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: labelCtrl,
-                    decoration: const InputDecoration(labelText: 'Source'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: amountCtrl,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [NonNegativeDecimalInputFormatter()],
-                    decoration: const InputDecoration(labelText: 'Amount'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () async {
-                    final label = labelCtrl.text.trim();
-                    final amt = double.tryParse(amountCtrl.text.trim());
-                    if (label.isEmpty || amt == null || amt <= 0) return;
-                    await ref
-                        .read(cycleRepositoryProvider)
-                        .addSupplementaryIncome(
-                          cycleId: snapshot.cycle.id,
-                          label: label,
-                          amount: amt,
-                        );
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: const Text('Add'),
-                ),
-              ],
-            ),
-            if (snapshot.supplementaryIncomes.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              for (final inc in snapshot.supplementaryIncomes)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(inc.label),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        CurrencyFormatter.format(
-                          inc.amount,
-                          style: prefs.currencyFormat,
-                        ),
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: AppColors.negativeRed,
-                        ),
-                        onPressed: () async {
-                          await ref
-                              .read(cycleRepositoryProvider)
-                              .deleteSupplementaryIncome(
-                                inc.id,
-                                snapshot.cycle.id,
-                              );
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-    labelCtrl.dispose();
-    amountCtrl.dispose();
-  }
-
   Future<void> _showQuickEntrySheet(
     BuildContext context,
     WidgetRef ref,
     CycleBudgetSnapshot snapshot,
   ) async {
-    final leaves = <(String, SubsectionNode)>[];
+    final leaves = <(String, SubsectionNode, BudgetCategoryType)>[];
     for (final cat in snapshot.categories) {
       for (final node in cat.subsections) {
         if (node.isParent) {
           for (final child in node.children) {
-            leaves.add(('${cat.name} › ${node.name} › ${child.name}', child));
+            leaves.add(
+              ('${cat.name} › ${node.name} › ${child.name}', child, cat.type),
+            );
           }
         } else {
-          leaves.add(('${cat.name} › ${node.name}', node));
+          leaves.add(('${cat.name} › ${node.name}', node, cat.type));
         }
       }
     }
     if (leaves.isEmpty) return;
 
     var selected = leaves.first.$2;
+    var selectedCategoryType = leaves.first.$3;
+    var loggedEntry = false;
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
 
@@ -483,10 +341,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 decoration: const InputDecoration(labelText: 'Subsection'),
                 items: leaves
                     .map(
-                      (pair) => DropdownMenuItem<int>(
-                        value: pair.$2.id,
+                      (item) => DropdownMenuItem<int>(
+                        value: item.$2.id,
                         child: Text(
-                          pair.$1,
+                          item.$1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
@@ -495,7 +353,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 onChanged: (id) {
                   if (id == null) return;
                   setState(() {
-                    selected = leaves.firstWhere((p) => p.$2.id == id).$2;
+                    final match = leaves.firstWhere((p) => p.$2.id == id);
+                    selected = match.$2;
+                    selectedCategoryType = match.$3;
                   });
                 },
               ),
@@ -534,6 +394,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         variance: res.variance,
                         prefs: ref.read(preferencesProvider),
                       );
+                  loggedEntry = true;
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
                 icon: const Icon(Icons.check),
@@ -546,103 +407,271 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     );
     amountCtrl.dispose();
     noteCtrl.dispose();
-  }
 
-  Future<void> _handleCloseCycle(
-    BuildContext context,
-    WidgetRef ref,
-    CycleBudgetSnapshot snapshot,
-  ) async {
-    if (!snapshot.shortfall.canCloseCycle) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Shortfall Reason Required'),
-          content: Text(
-            snapshot.shortfall.validationError ??
-                'Please record your reason for the savings shortfall before closing this cycle.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+    if (loggedEntry &&
+        selectedCategoryType == BudgetCategoryType.savings &&
+        context.mounted) {
+      final latest = await ref
+          .read(budgetRepositoryProvider)
+          .getCycleBudgetSnapshot(snapshot.cycle.id);
+      if (latest != null &&
+          latest.shortfall.isShortfallActive &&
+          context.mounted) {
+        final reason = await showShortfallReasonDialog(
+          context: context,
+          shortfall: latest.shortfall,
+          currencyFormat: ref.read(preferencesProvider).currencyFormat,
+        );
+        if (reason != null) {
+          await ref.read(budgetRepositoryProvider).saveShortfallReason(
+                cycleId: latest.cycle.id,
+                shortfallAmount: latest.shortfall.shortfallAmount,
+                reasonText: reason,
+              );
+        }
+      }
+    }
+  }
+}
+
+class _MonthlyExpensesCard extends StatelessWidget {
+  const _MonthlyExpensesCard({
+    required this.snapshot,
+    required this.wealth,
+    required this.currencyFormat,
+    required this.onOpenBudget,
+    required this.onOpenAccounts,
+  });
+
+  final CycleBudgetSnapshot snapshot;
+  final WealthState wealth;
+  final CurrencyFormatStyle currencyFormat;
+  final VoidCallback onOpenBudget;
+  final VoidCallback onOpenAccounts;
+
+  @override
+  Widget build(BuildContext context) {
+    final budgetActuals = snapshot.categories
+        .where((c) => c.type != BudgetCategoryType.savings)
+        .fold(0.0, (sum, c) => sum + c.actualTotal);
+    final loanInstallments = wealth.activeMonthlyLoanInstallments;
+    final cardDue = wealth.totalCreditCardBalance;
+    final totalExpenses = budgetActuals + loanInstallments + cardDue;
+    final remaining = snapshot.totalIncome - totalExpenses;
+    final ratio = snapshot.totalIncome > 0
+        ? (totalExpenses / snapshot.totalIncome).clamp(0.0, 1.0)
+        : 0.0;
+    final isOver = remaining < 0;
+    final dateFmt = DateFormat('MMM d');
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'TOTAL MONTHLY EXPENSES • ${dateFmt.format(snapshot.cycle.startDate)} – ${dateFmt.format(snapshot.cycle.endDate)}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              letterSpacing: 0.6,
+                              color: Colors.grey.shade600,
+                            ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        CurrencyFormatter.format(
+                          totalExpenses,
+                          style: currencyFormat,
+                        ),
+                        style: Theme.of(context)
+                            .textTheme
+                            .headlineSmall
+                            ?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: isOver
+                                  ? AppColors.negativeRed
+                                  : Theme.of(context).colorScheme.onSurface,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isOver
+                        ? AppTheme.varianceBackground(context, -1)
+                        : AppTheme.varianceBackground(context, 1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        isOver ? 'Over Income' : 'Remaining',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: isOver
+                              ? AppColors.negativeRed
+                              : AppColors.positiveGreen,
+                        ),
+                      ),
+                      Text(
+                        CurrencyFormatter.format(
+                          remaining.abs(),
+                          style: currencyFormat,
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: isOver
+                              ? AppColors.negativeRed
+                              : AppColors.positiveGreen,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(ctx);
-                context.go('/budget');
-              },
-              child: const Text('Go to Savings'),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 6,
+                backgroundColor: Colors.grey.withValues(alpha: 0.18),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  isOver
+                      ? AppColors.negativeRed
+                      : ratio > 0.8
+                          ? AppColors.warningAmber
+                          : AppColors.brandDeepGreen,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: onOpenBudget,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Budget',
+                              style:
+                                  TextStyle(fontSize: 10, color: Colors.grey)),
+                          const SizedBox(height: 2),
+                          Text(
+                            CurrencyFormatter.format(budgetActuals,
+                                style: currencyFormat),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: InkWell(
+                    onTap: onOpenAccounts,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Loans (${wealth.activeLoanCount})',
+                            style: const TextStyle(
+                                fontSize: 10, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            CurrencyFormatter.format(loanInstallments,
+                                style: currencyFormat),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.warningAmber,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: InkWell(
+                    onTap: onOpenAccounts,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Cards (${wealth.activeCreditCardCount})',
+                            style: const TextStyle(
+                                fontSize: 10, color: Colors.grey),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            CurrencyFormatter.format(cardDue,
+                                style: currencyFormat),
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.deepPurple,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
-      );
-      return;
-    }
-
-    final prefs = ref.read(preferencesProvider);
-    final nextStartDay =
-        prefs.pendingNextCycleStartDay ?? prefs.cycleStartDay;
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Close & Archive Cycle?'),
-        content: Text(
-          'This cycle will be archived as a read-only record (preserving all budgets, actuals, meal modes, and shortfall notes), and a new cycle will begin with start day $nextStartDay.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Close & Start Next'),
-          ),
-        ],
       ),
     );
-
-    if (confirmed != true) return;
-
-    try {
-      await ref.read(cycleRepositoryProvider).closeActiveCycleAndStartNext(
-            cycleId: snapshot.cycle.id,
-            nextStartDay: nextStartDay,
-            nextSalary: snapshot.cycle.salaryAmount,
-            mealSyncTarget: prefs.mealSyncTarget,
-          );
-      if (prefs.pendingNextCycleStartDay != null) {
-        await ref
-            .read(preferencesProvider.notifier)
-            .setCycleStartDay(nextStartDay, clearPending: true);
-      }
-
-      final newCycle =
-          await ref.read(cycleRepositoryProvider).getActiveCycle();
-      if (newCycle != null) {
-        final fmt = DateFormat('MMM d');
-        await ref.read(notificationServiceProvider).showCycleStartedNotification(
-              cycleRangeLabel:
-                  '${fmt.format(newCycle.startDate)} – ${fmt.format(newCycle.endDate)}',
-              prefs: ref.read(preferencesProvider),
-            );
-      }
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Cycle archived and next cycle started.'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
-      }
-    }
   }
 }
 
@@ -651,13 +680,11 @@ class _SalarySummaryCard extends StatelessWidget {
     required this.snapshot,
     required this.currencyFormat,
     required this.onEditSalary,
-    required this.onAddIncome,
   });
 
   final CycleBudgetSnapshot snapshot;
   final CurrencyFormatStyle currencyFormat;
   final VoidCallback onEditSalary;
-  final VoidCallback onAddIncome;
 
   @override
   Widget build(BuildContext context) {
@@ -703,11 +730,6 @@ class _SalarySummaryCard extends StatelessWidget {
                   tooltip: 'Edit base salary',
                   icon: const Icon(Icons.edit_outlined),
                   onPressed: onEditSalary,
-                ),
-                IconButton(
-                  tooltip: 'Supplementary income',
-                  icon: const Icon(Icons.add_circle_outline),
-                  onPressed: onAddIncome,
                 ),
               ],
             ),

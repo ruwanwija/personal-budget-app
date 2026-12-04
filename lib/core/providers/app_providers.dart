@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pfm_budget_app/core/database/app_database.dart';
@@ -10,9 +9,13 @@ import 'package:pfm_budget_app/features/history/data/backup_service.dart';
 import 'package:pfm_budget_app/features/history/data/report_export_service.dart';
 import 'package:pfm_budget_app/features/meals/data/meal_repository.dart';
 import 'package:pfm_budget_app/features/notifications/data/budget_notification_service.dart';
+import 'package:pfm_budget_app/features/planner/data/planner_repository.dart';
+import 'package:pfm_budget_app/features/planner/domain/planner_models.dart';
 import 'package:pfm_budget_app/features/security/data/app_lock_service.dart';
 import 'package:pfm_budget_app/features/updates/data/app_update_service.dart';
 import 'package:pfm_budget_app/features/updates/domain/app_update_models.dart';
+import 'package:pfm_budget_app/features/wealth/data/wealth_repository.dart';
+import 'package:pfm_budget_app/features/wealth/domain/wealth_models.dart';
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
@@ -132,6 +135,16 @@ final preferencesProvider =
   return PreferencesNotifier(ref.watch(preferencesRepositoryProvider));
 });
 
+final wealthProvider =
+    StateNotifierProvider<WealthNotifier, WealthState>((ref) {
+  return WealthNotifier(ref.watch(keyValueStoreProvider));
+});
+
+final nextMonthPlanProvider =
+    StateNotifierProvider<NextMonthPlanNotifier, NextMonthPlan?>((ref) {
+  return NextMonthPlanNotifier(ref.watch(keyValueStoreProvider));
+});
+
 final cycleRepositoryProvider = Provider<CycleRepository>((ref) {
   return CycleRepository(ref.watch(appDatabaseProvider));
 });
@@ -202,6 +215,8 @@ final isUnlockedProvider = StateProvider<bool>((ref) => true);
 final appBootstrapProvider = FutureProvider<void>((ref) async {
   final prefsNotifier = ref.read(preferencesProvider.notifier);
   await prefsNotifier.load();
+  await ref.read(wealthProvider.notifier).load();
+  await ref.read(nextMonthPlanProvider.notifier).load();
   final prefs = ref.read(preferencesProvider);
 
   final db = ref.read(appDatabaseProvider);
@@ -210,12 +225,28 @@ final appBootstrapProvider = FutureProvider<void>((ref) async {
     salary: prefs.defaultSalary,
   );
 
-  final activeCycle = await ref.read(cycleRepositoryProvider).getActiveCycle();
+  var activeCycle = await ref.read(cycleRepositoryProvider).getActiveCycle();
   if (activeCycle != null) {
-    await ref.read(mealRepositoryProvider).syncFoodSubsectionForCycle(
-          activeCycle.id,
-          prefs.mealSyncTarget,
+    final plannedNext = ref.read(nextMonthPlanProvider);
+    final rolledOverId = await ref
+        .read(cycleRepositoryProvider)
+        .autoRolloverCycleIfExpired(
+          activeCycle: activeCycle,
+          nextStartDay: prefs.pendingNextCycleStartDay ?? prefs.cycleStartDay,
+          defaultSalary: prefs.defaultSalary,
+          mealSyncTarget: prefs.mealSyncTarget,
+          plan: plannedNext,
         );
+    if (rolledOverId != null) {
+      await ref.read(nextMonthPlanProvider.notifier).clearPlan();
+      activeCycle = await ref.read(cycleRepositoryProvider).getActiveCycle();
+    }
+    if (activeCycle != null) {
+      await ref.read(mealRepositoryProvider).syncFoodSubsectionForCycle(
+            activeCycle.id,
+            prefs.mealSyncTarget,
+          );
+    }
   }
 
   if (prefs.appLockEnabled && (prefs.hasPin || prefs.biometricsEnabled)) {

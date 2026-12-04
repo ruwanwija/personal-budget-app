@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:pfm_budget_app/core/database/app_database.dart';
 import 'package:pfm_budget_app/core/preferences/app_preferences.dart';
+import 'package:pfm_budget_app/features/cycles/domain/cycle_date_calculator.dart';
 import 'package:pfm_budget_app/features/meals/domain/meal_calculator.dart';
 import 'package:rxdart/rxdart.dart';
 
@@ -367,16 +368,48 @@ class MealRepository {
       );
     }
 
-    final weeklyTotals = assignments.map((a) {
+    final window = CycleWindow(
+      startDate: cycle.startDate,
+      endDate: cycle.endDate,
+      configuredStartDay: cycle.configuredStartDay,
+    );
+    final weekSpans = CycleDateCalculator.splitIntoWeeks(window);
+    final sortedAssignments = [...assignments]
+      ..sort((a, b) => a.weekIndex.compareTo(b.weekIndex));
+
+    double monthlyTotal = 0.0;
+    for (var idx = 0; idx < sortedAssignments.length; idx++) {
+      final a = sortedAssignments[idx];
       final computed = MealCalculator.computeWeekWithOverrides(
         templateCells: templateByMode[a.modeId] ?? const {},
         overrides: overridesByAssignment[a.id] ?? const {},
         overrideTotal: a.overrideTotal,
       );
-      return computed.total;
-    }).toList();
-
-    final monthlyTotal = MealCalculator.computeCycleFoodTotal(weeklyTotals);
+      if (idx < weekSpans.length) {
+        final span = weekSpans[idx];
+        var cur = DateTime(
+          span.startDate.year,
+          span.startDate.month,
+          span.startDate.day,
+        );
+        final end = DateTime(
+          span.endDate.year,
+          span.endDate.month,
+          span.endDate.day,
+        );
+        var guard = 0;
+        while (!cur.isAfter(end) && guard < 14) {
+          monthlyTotal += MealCalculator.computeDayTotal(
+            computed.effectiveCells,
+            cur.weekday,
+          );
+          cur = cur.add(const Duration(days: 1));
+          guard++;
+        }
+      } else {
+        monthlyTotal += computed.total;
+      }
+    }
 
     final cats = await (_db.select(_db.categories)
           ..where((c) => c.cycleId.equals(cycleId)))
@@ -390,9 +423,12 @@ class MealRepository {
           .get();
 
       for (final foodSub in foodSubs) {
-        final companion = syncTarget == MealSyncTarget.actual
-            ? SubsectionsCompanion(actualAmount: Value(monthlyTotal))
-            : SubsectionsCompanion(allocatedAmount: Value(monthlyTotal));
+        final companion = syncTarget == MealSyncTarget.allocated
+            ? SubsectionsCompanion(
+                allocatedAmount: Value(monthlyTotal),
+                actualAmount: Value(monthlyTotal),
+              )
+            : SubsectionsCompanion(actualAmount: Value(monthlyTotal));
         await (_db.update(_db.subsections)
               ..where((s) => s.id.equals(foodSub.id)))
             .write(companion);

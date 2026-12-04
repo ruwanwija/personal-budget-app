@@ -10,26 +10,60 @@ import 'package:pfm_budget_app/features/budget/domain/variance_calculator.dart';
 import 'package:pfm_budget_app/features/budget/presentation/widgets/shortfall_reason_box.dart';
 import 'package:pfm_budget_app/features/budget/presentation/widgets/subsection_row.dart';
 
-class BudgetBreakdownScreen extends ConsumerWidget {
+class BudgetBreakdownScreen extends ConsumerStatefulWidget {
   const BudgetBreakdownScreen({
     super.key,
     this.cycleIdOverride,
+    this.categoryFilter,
   });
 
   final int? cycleIdOverride;
+  final BudgetCategoryType? categoryFilter;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<BudgetBreakdownScreen> createState() =>
+      _BudgetBreakdownScreenState();
+}
+
+class _BudgetBreakdownScreenState extends ConsumerState<BudgetBreakdownScreen> {
+  final Map<int, bool> _expandedCategories = {};
+
+  @override
+  Widget build(BuildContext context) {
     final prefs = ref.watch(preferencesProvider);
-    final snapshotAsync = cycleIdOverride != null
-        ? ref.watch(cycleBudgetSnapshotProvider(cycleIdOverride!))
+    final snapshotAsync = widget.cycleIdOverride != null
+        ? ref.watch(cycleBudgetSnapshotProvider(widget.cycleIdOverride!))
         : ref.watch(activeBudgetSnapshotProvider);
+    final filter = widget.categoryFilter;
 
     return Scaffold(
       appBar: AppBar(
+        leading: widget.cycleIdOverride == null
+            ? IconButton(
+                tooltip: 'Back to Dashboard',
+                icon: const Icon(Icons.arrow_back),
+                onPressed: () => context.go('/dashboard'),
+              )
+            : null,
         title: Text(
-          cycleIdOverride != null ? 'Archived Breakdown' : 'Budget Breakdown',
+          widget.cycleIdOverride != null
+              ? 'Archived Breakdown'
+              : filter != null
+                  ? switch (filter) {
+                      BudgetCategoryType.savings => 'Savings and Investments',
+                      BudgetCategoryType.wants => 'Wants',
+                      BudgetCategoryType.needs => 'Needs',
+                    }
+                  : 'Budget Breakdown',
         ),
+        actions: [
+          if (widget.cycleIdOverride == null && filter != null)
+            TextButton.icon(
+              onPressed: () => context.go('/budget'),
+              icon: const Icon(Icons.grid_view_rounded, size: 18),
+              label: const Text('Show All'),
+            ),
+        ],
       ),
       body: snapshotAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -40,27 +74,198 @@ class BudgetBreakdownScreen extends ConsumerWidget {
           }
 
           final readOnly = snapshot.cycle.isClosed;
+          final visibleCategories = filter != null
+              ? snapshot.categories.where((c) => c.type == filter).toList()
+              : snapshot.categories;
+          final allExpanded = visibleCategories.every(
+            (c) => filter != null || (_expandedCategories[c.id] ?? false),
+          );
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
             children: [
+              // Category Progress Tabs
+              if (widget.cycleIdOverride == null) ...[
+                for (final cat in snapshot.categories) ...[
+                  _CategoryTabCard(
+                    category: cat,
+                    currencyFormat: prefs.currencyFormat,
+                    isActive: filter == cat.type,
+                    onTap: () {
+                      if (filter == cat.type) {
+                        context.go('/budget');
+                      } else {
+                        context.go('/budget?category=${cat.type.storageKey}');
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                const SizedBox(height: 6),
+              ],
               _AllocationSummaryBanner(
                 snapshot: snapshot,
                 currencyFormat: prefs.currencyFormat,
               ),
-              const SizedBox(height: 12),
-              for (final cat in snapshot.categories) ...[
+              if (filter == null && visibleCategories.length > 1) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Showing ${visibleCategories.length} budget sections',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          for (final c in visibleCategories) {
+                            _expandedCategories[c.id] = !allExpanded;
+                          }
+                        });
+                      },
+                      child: Text(
+                        allExpanded ? 'Collapse All' : 'Expand All',
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                const SizedBox(height: 12),
+              for (final cat in visibleCategories) ...[
                 _CategoryCard(
                   category: cat,
                   snapshot: snapshot,
                   currencyFormat: prefs.currencyFormat,
                   readOnly: readOnly,
+                  isExpanded:
+                      filter != null || (_expandedCategories[cat.id] ?? false),
+                  collapsible: filter == null,
+                  onToggleExpand: () {
+                    setState(() {
+                      _expandedCategories[cat.id] =
+                          !(_expandedCategories[cat.id] ?? false);
+                    });
+                  },
                 ),
                 const SizedBox(height: 14),
               ],
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _CategoryTabCard extends StatelessWidget {
+  const _CategoryTabCard({
+    required this.category,
+    required this.currencyFormat,
+    required this.isActive,
+    required this.onTap,
+  });
+
+  final CategoryBudgetSummary category;
+  final CurrencyFormatStyle currencyFormat;
+  final bool isActive;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = category.variance;
+    final pct = v.utilizationRatio.clamp(0.0, 1.0);
+    final diffColor = AppTheme.varianceColor(context, v.difference);
+    final barColor = v.isOverspent
+        ? AppColors.negativeRed
+        : category.type == BudgetCategoryType.savings
+            ? AppColors.positiveGreen
+            : AppColors.brandDeepGreen;
+
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isActive
+              ? AppColors.brandDeepGreen
+              : Colors.grey.withValues(alpha: 0.2),
+          width: isActive ? 2 : 1,
+        ),
+      ),
+      color: isActive ? AppColors.brandMint.withValues(alpha: 0.35) : null,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    category.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppColors.brandDeepGreen
+                          : Colors.grey.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      CurrencyFormatter.formatPercent(category.shareOfIncome),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: isActive ? Colors.white : null,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: pct,
+                  minHeight: 6,
+                  backgroundColor: Colors.grey.withValues(alpha: 0.18),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '${category.actualTotal == 0 ? '-' : CurrencyFormatter.format(category.actualTotal, style: currencyFormat)} / ${CurrencyFormatter.format(category.allocatedAmount, style: currencyFormat)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Text(
+                    CurrencyFormatter.format(
+                      v.difference,
+                      style: currencyFormat,
+                      showPlusSign: true,
+                    ),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: diffColor,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -134,12 +339,18 @@ class _CategoryCard extends ConsumerWidget {
     required this.snapshot,
     required this.currencyFormat,
     required this.readOnly,
+    required this.isExpanded,
+    required this.collapsible,
+    required this.onToggleExpand,
   });
 
   final CategoryBudgetSummary category;
   final CycleBudgetSnapshot snapshot;
   final CurrencyFormatStyle currencyFormat;
   final bool readOnly;
+  final bool isExpanded;
+  final bool collapsible;
+  final VoidCallback onToggleExpand;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -161,21 +372,40 @@ class _CategoryCard extends ConsumerWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            category.name,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.w700),
-                          ),
-                          Text(
-                            '${CurrencyFormatter.formatPercent(category.shareOfIncome)} of monthly income',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
+                      child: InkWell(
+                        onTap: collapsible ? onToggleExpand : null,
+                        child: Row(
+                          children: [
+                            if (collapsible) ...[
+                              Icon(
+                                isExpanded
+                                    ? Icons.keyboard_arrow_down
+                                    : Icons.keyboard_arrow_right,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    category.name,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleMedium
+                                        ?.copyWith(fontWeight: FontWeight.w700),
+                                  ),
+                                  Text(
+                                    '${CurrencyFormatter.formatPercent(category.shareOfIncome)} of monthly income • ${category.subsections.length} items',
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     if (!readOnly)
@@ -216,10 +446,12 @@ class _CategoryCard extends ConsumerWidget {
                     ),
                     _MiniStat(
                       label: 'Actual',
-                      value: CurrencyFormatter.format(
-                        category.actualTotal,
-                        style: currencyFormat,
-                      ),
+                      value: category.actualTotal == 0
+                          ? '-'
+                          : CurrencyFormatter.format(
+                              category.actualTotal,
+                              style: currencyFormat,
+                            ),
                     ),
                     Expanded(
                       child: Align(
@@ -276,7 +508,10 @@ class _CategoryCard extends ConsumerWidget {
                         ),
                   ),
                 ],
-                if (category.type == BudgetCategoryType.savings)
+                if (isExpanded &&
+                    category.type == BudgetCategoryType.savings &&
+                    snapshot.shortfall.isShortfallActive &&
+                    category.actualTotal > 0)
                   ShortfallReasonBox(
                     shortfall: snapshot.shortfall,
                     currencyFormat: currencyFormat,
@@ -292,36 +527,38 @@ class _CategoryCard extends ConsumerWidget {
               ],
             ),
           ),
-          if (category.subsections.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('No subsections yet. Tap "Add" to create one.'),
-            )
-          else
-            for (final node in category.subsections)
-              if (node.isParent)
-                NestedSubsectionTile(
-                  parentNode: node,
-                  currencyFormat: currencyFormat,
-                  readOnly: readOnly,
-                  onAddChild: () => _showAddSubsectionDialog(
-                    context,
-                    ref,
-                    categoryId: category.id,
-                    parentId: node.id,
-                    title: 'Add Sub-item under ${node.name}',
-                  ),
-                  onRenameParent: () => _showRenameDialog(context, ref, node),
-                  onDeleteParent: () => _confirmDelete(context, ref, node),
-                  childBuilder: (child) => _buildLeafRow(
-                    context,
-                    ref,
-                    child,
-                    indent: true,
-                  ),
-                )
-              else
-                _buildLeafRow(context, ref, node, indent: false),
+          if (isExpanded) ...[
+            if (category.subsections.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No subsections yet. Tap "Add" to create one.'),
+              )
+            else
+              for (final node in category.subsections)
+                if (node.isParent)
+                  NestedSubsectionTile(
+                    parentNode: node,
+                    currencyFormat: currencyFormat,
+                    readOnly: readOnly,
+                    onAddChild: () => _showAddSubsectionDialog(
+                      context,
+                      ref,
+                      categoryId: category.id,
+                      parentId: node.id,
+                      title: 'Add Sub-item under ${node.name}',
+                    ),
+                    onRenameParent: () => _showRenameDialog(context, ref, node),
+                    onDeleteParent: () => _confirmDelete(context, ref, node),
+                    childBuilder: (child) => _buildLeafRow(
+                      context,
+                      ref,
+                      child,
+                      indent: true,
+                    ),
+                  )
+                else
+                  _buildLeafRow(context, ref, node, indent: false),
+          ],
         ],
       ),
     );
@@ -333,12 +570,16 @@ class _CategoryCard extends ConsumerWidget {
     SubsectionNode node, {
     required bool indent,
   }) {
+    final isMonthlySavings = category.type == BudgetCategoryType.savings &&
+        node.name.trim().toLowerCase() == 'monthly savings';
     return SubsectionRow(
       key: ValueKey('sub_${node.id}'),
       node: node,
       currencyFormat: currencyFormat,
       readOnly: readOnly,
       indent: indent,
+      actualPresetOptions:
+          isMonthlySavings ? const [5000.0, 10000.0, 15000.0] : null,
       onOpenMeals: () => context.go('/meals'),
       onOpenEntries: () => _showEntriesSheet(context, ref, node),
       onAddChild: indent
@@ -368,6 +609,22 @@ class _CategoryCard extends ConsumerWidget {
               prefs: ref.read(preferencesProvider),
             );
       },
+      onEditFinished: category.type == BudgetCategoryType.savings && !readOnly
+          ? (alloc, actual) async {
+              await ref.read(budgetRepositoryProvider).updateSubsectionValues(
+                    subsectionId: node.id,
+                    allocatedAmount: alloc,
+                    actualAmount: actual,
+                  );
+              if (!context.mounted) return;
+              await _promptShortfallReasonIfNeeded(
+                context: context,
+                ref: ref,
+                cycleId: snapshot.cycle.id,
+                currencyFormat: currencyFormat,
+              );
+            }
+          : null,
     );
   }
 
@@ -409,6 +666,14 @@ class _CategoryCard extends ConsumerWidget {
             categoryId: cat.id,
             allocatedAmount: confirmed,
           );
+      if (cat.type == BudgetCategoryType.savings && context.mounted) {
+        await _promptShortfallReasonIfNeeded(
+          context: context,
+          ref: ref,
+          cycleId: snapshot.cycle.id,
+          currencyFormat: currencyFormat,
+        );
+      }
     }
   }
 
@@ -555,8 +820,36 @@ class _CategoryCard extends ConsumerWidget {
         node: node,
         cycleId: snapshot.cycle.id,
         currencyFormat: currencyFormat,
+        isSavings: category.type == BudgetCategoryType.savings,
       ),
     );
+  }
+}
+
+Future<void> _promptShortfallReasonIfNeeded({
+  required BuildContext context,
+  required WidgetRef ref,
+  required int cycleId,
+  required CurrencyFormatStyle currencyFormat,
+}) async {
+  final latest =
+      await ref.read(budgetRepositoryProvider).getCycleBudgetSnapshot(cycleId);
+  if (latest == null ||
+      !latest.shortfall.isShortfallActive ||
+      !context.mounted) {
+    return;
+  }
+  final reason = await showShortfallReasonDialog(
+    context: context,
+    shortfall: latest.shortfall,
+    currencyFormat: currencyFormat,
+  );
+  if (reason != null) {
+    await ref.read(budgetRepositoryProvider).saveShortfallReason(
+          cycleId: latest.cycle.id,
+          shortfallAmount: latest.shortfall.shortfallAmount,
+          reasonText: reason,
+        );
   }
 }
 
@@ -597,11 +890,13 @@ class _SubsectionEntriesSheet extends ConsumerStatefulWidget {
     required this.node,
     required this.cycleId,
     required this.currencyFormat,
+    required this.isSavings,
   });
 
   final SubsectionNode node;
   final int cycleId;
   final CurrencyFormatStyle currencyFormat;
+  final bool isSavings;
 
   @override
   ConsumerState<_SubsectionEntriesSheet> createState() =>
@@ -637,6 +932,14 @@ class _SubsectionEntriesSheetState
         );
     _amountCtrl.clear();
     _noteCtrl.clear();
+    if (widget.isSavings && mounted) {
+      await _promptShortfallReasonIfNeeded(
+        context: context,
+        ref: ref,
+        cycleId: widget.cycleId,
+        currencyFormat: widget.currencyFormat,
+      );
+    }
   }
 
   @override
@@ -734,13 +1037,21 @@ class _SubsectionEntriesSheetState
                           Icons.delete_outline,
                           color: AppColors.negativeRed,
                         ),
-                        onPressed: () {
-                          ref
+                        onPressed: () async {
+                          await ref
                               .read(budgetRepositoryProvider)
                               .deleteSubsectionEntry(
                                 entryId: e.id,
                                 subsectionId: widget.node.id,
                               );
+                          if (widget.isSavings && context.mounted) {
+                            await _promptShortfallReasonIfNeeded(
+                              context: context,
+                              ref: ref,
+                              cycleId: widget.cycleId,
+                              currencyFormat: widget.currencyFormat,
+                            );
+                          }
                         },
                       ),
                     );

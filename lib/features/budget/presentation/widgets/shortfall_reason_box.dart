@@ -151,3 +151,99 @@ class _ShortfallReasonBoxState extends State<ShortfallReasonBox> {
     );
   }
 }
+
+/// Shows a modal popup dialog prompting the user to enter a reason when
+/// actual savings are less than the allocated savings target.
+Future<String?> showShortfallReasonDialog({
+  required BuildContext context,
+  required ShortfallEvaluation shortfall,
+  required CurrencyFormatStyle currencyFormat,
+}) async {
+  final controller = TextEditingController(text: shortfall.reasonText);
+  String? errorText;
+
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) {
+      final actualFormatted = CurrencyFormatter.format(
+        shortfall.actualSavings,
+        style: currencyFormat,
+      );
+      final allocatedFormatted = CurrencyFormatter.format(
+        shortfall.allocatedSavings,
+        style: currencyFormat,
+      );
+      final shortfallFormatted = CurrencyFormatter.format(
+        shortfall.shortfallAmount,
+        style: currencyFormat,
+      );
+
+      return StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: AppColors.negativeRed,
+              ),
+              SizedBox(width: 8),
+              Expanded(child: Text('Savings Shortfall')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Actual savings ($actualFormatted) is $shortfallFormatted below your allocated target ($allocatedFormatted). Please enter the reason for this shortfall.',
+                style: Theme.of(ctx).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                key: const Key('shortfall_dialog_reason_field'),
+                controller: controller,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 4,
+                onChanged: (_) {
+                  if (errorText != null) {
+                    setState(() => errorText = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Reason for Shortfall',
+                  hintText:
+                      'Explain why actual savings fell below your allocated target...',
+                  errorText: errorText,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const Key('shortfall_dialog_save_button'),
+              onPressed: () {
+                final trimmed = controller.text.trim();
+                if (trimmed.isEmpty) {
+                  setState(() {
+                    errorText = 'Please enter a reason for the shortfall.';
+                  });
+                  return;
+                }
+                Navigator.pop(ctx, trimmed);
+              },
+              child: const Text('Save Reason'),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+
+  controller.dispose();
+  return result;
+}

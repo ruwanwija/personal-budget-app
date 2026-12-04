@@ -148,13 +148,16 @@ void main() {
       // Dashboard renders starter 72,000/= salary and 3 categories
       expect(find.text('72,000/='), findsWidgets);
       expect(find.text('Savings and Investments'), findsOneWidget);
+      // Saving shortfall message box should NOT appear on app open
+      expect(find.textContaining('Savings Shortfall:'), findsNothing);
 
       // Navigate to Budget tab
       await tester.tap(find.text('Budget'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Budget Breakdown'), findsOneWidget);
-      expect(find.byKey(const Key('shortfall_reason_field')), findsOneWidget);
+      // Categories start collapsed and shortfall box is hidden when actual is 0
+      expect(find.byKey(const Key('shortfall_reason_field')), findsNothing);
 
       // Navigate to Meals tab
       await tester.tap(find.text('Meals'));
@@ -164,8 +167,20 @@ void main() {
       expect(find.text('Not Go Home'), findsWidgets);
       expect(find.text('Go Home'), findsWidgets);
 
-      // Navigate to History & Settings tabs
-      await tester.tap(find.text('History'));
+      // Navigate to Accounts & Wealth tab
+      await tester.tap(find.text('Wealth'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Accounts & Wealth'), findsOneWidget);
+
+      // Navigate to Next Month Planner tab
+      await tester.tap(find.text('Next Month'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Next Month Planner'), findsOneWidget);
+
+      // Navigate to Charts (History) & Settings tabs
+      await tester.tap(find.text('Charts'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('History & Reports'), findsOneWidget);

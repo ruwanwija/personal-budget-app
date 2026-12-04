@@ -18,7 +18,29 @@ class MealPlannerScreen extends ConsumerStatefulWidget {
 }
 
 class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
-  int? _selectedModeId;
+  final Map<int, bool> _expandedWeeks = {};
+
+  List<DateTime> _daysInSpan(DateTime start, DateTime end) {
+    final days = <DateTime>[];
+    var cur = DateTime(start.year, start.month, start.day);
+    final last = DateTime(end.year, end.month, end.day);
+    while (!cur.isAfter(last) && days.length < 14) {
+      days.add(cur);
+      cur = cur.add(const Duration(days: 1));
+    }
+    return days;
+  }
+
+  double _computeWeekDailyTotal(
+    WeeklyMealPlanSummary week,
+    List<DateTime> days,
+  ) {
+    return days.fold(
+      0.0,
+      (sum, d) =>
+          sum + MealCalculator.computeDayTotal(week.effectiveCells, d.weekday),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,15 +70,6 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
             return const Center(child: Text('No active meal schedule found.'));
           }
 
-          final selectedMode = snapshot.modes.firstWhere(
-            (m) => m.id == _selectedModeId,
-            orElse: () => snapshot.modes.first,
-          );
-          final selectedMatrix =
-              snapshot.templateByMode[selectedMode.id] ?? const {};
-          final templateWeeklyTotal =
-              MealCalculator.computeTemplateWeeklyTotal(selectedMatrix);
-
           final window = CycleWindow(
             startDate: activeCycle.startDate,
             endDate: activeCycle.endDate,
@@ -64,6 +77,20 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
           );
           final weekSpans = CycleDateCalculator.splitIntoWeeks(window);
           final spanFmt = DateFormat('MMM d');
+
+          final weekDaysList = <List<DateTime>>[];
+          final weekDailyTotals = <double>[];
+          double monthlyDailyTotal = 0.0;
+          for (var i = 0; i < snapshot.weeks.length; i++) {
+            final days = i < weekSpans.length
+                ? _daysInSpan(weekSpans[i].startDate, weekSpans[i].endDate)
+                : List.generate(
+                    7, (d) => DateTime(2026, 1, 5 + d)); // Mon..Sun fallback
+            weekDaysList.add(days);
+            final wt = _computeWeekDailyTotal(snapshot.weeks[i], days);
+            weekDailyTotals.add(wt);
+            monthlyDailyTotal += wt;
+          }
 
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
@@ -94,7 +121,7 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
                             ),
                             Text(
                               CurrencyFormatter.format(
-                                snapshot.monthlyTotal,
+                                monthlyDailyTotal,
                                 style: prefs.currencyFormat,
                               ),
                               style: const TextStyle(
@@ -104,7 +131,7 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
                               ),
                             ),
                             Text(
-                              'Auto-synced to ${prefs.mealSyncTarget.label} (${snapshot.weeks.length} weeks)',
+                              'Daily meals • Auto-synced to ${prefs.mealSyncTarget.label}',
                               style: const TextStyle(
                                 color: AppColors.brandMint,
                                 fontSize: 12,
@@ -119,230 +146,38 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Mode Template Selector
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Mode Templates',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    'Weekly: ${CurrencyFormatter.format(templateWeeklyTotal, style: prefs.currencyFormat)}',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: AppColors.brandDeepGreen,
-                          fontWeight: FontWeight.w700,
-                        ),
-                  ),
-                ],
+              // Mode Template Buttons (Tables open as Popup)
+              Text(
+                'Mode Templates (Tap to View Schedule)',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
-              if (snapshot.modes.length <= 3)
-                SegmentedButton<int>(
-                  segments: snapshot.modes
-                      .map(
-                        (m) => ButtonSegment<int>(
-                          value: m.id,
-                          label: Text(
-                            m.name,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  selected: {selectedMode.id},
-                  onSelectionChanged: (set) {
-                    if (set.isNotEmpty) {
-                      setState(() => _selectedModeId = set.first);
-                    }
-                  },
-                )
-              else
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final mode in snapshot.modes)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(mode.name),
-                            selected: mode.id == selectedMode.id,
-                            onSelected: (_) =>
-                                setState(() => _selectedModeId = mode.id),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 10),
-
-              // Mon-Sun Horizontally Scrollable Meal Matrix DataTable
-              Card(
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 10, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${selectedMode.name} — Tap any cell to edit or skip (—)',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ),
-                          if (!selectedMode.isDefault &&
-                              snapshot.modes.length > 2)
-                            IconButton(
-                              tooltip: 'Delete custom mode',
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                size: 19,
-                                color: AppColors.negativeRed,
-                              ),
-                              onPressed: () => _confirmDeleteMode(
-                                context,
-                                selectedMode,
-                                snapshot.cycleId,
-                                prefs.mealSyncTarget,
-                              ),
-                            ),
-                        ],
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final mode in snapshot.modes)
+                    OutlinedButton.icon(
+                      onPressed: () => _showModeTablePopup(
+                        context: context,
+                        mode: mode,
+                        cycleId: snapshot.cycleId,
+                        currencyFormat: prefs.currencyFormat,
+                        syncTarget: prefs.mealSyncTarget,
+                      ),
+                      icon: const Icon(Icons.table_chart_outlined, size: 17),
+                      label: Text(
+                        '${mode.name} (${CurrencyFormatter.format(MealCalculator.computeTemplateWeeklyTotal(snapshot.templateByMode[mode.id] ?? const {}), style: prefs.currencyFormat)})',
                       ),
                     ),
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        headingRowColor: WidgetStateProperty.all(
-                          AppColors.brandDeepGreen.withValues(alpha: 0.08),
-                        ),
-                        columnSpacing: 18,
-                        columns: [
-                          const DataColumn(
-                            label: Text(
-                              'Meal',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          for (final day in MealCalculator.shortDayNames)
-                            DataColumn(
-                              numeric: true,
-                              label: Text(
-                                day,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          const DataColumn(
-                            numeric: true,
-                            label: Text(
-                              'Total',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ],
-                        rows: [
-                          for (final slot in MealSlot.values)
-                            DataRow(
-                              cells: [
-                                DataCell(
-                                  Text(
-                                    slot.label,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                for (var day = 1; day <= 7; day++)
-                                  DataCell(
-                                    _MealCellChip(
-                                      amount: selectedMatrix[
-                                          MealCellKey(day, slot)],
-                                      currencyFormat: prefs.currencyFormat,
-                                    ),
-                                    onTap: () => _editTemplateCell(
-                                      context: context,
-                                      mode: selectedMode,
-                                      dayOfWeek: day,
-                                      slot: slot,
-                                      currentAmount: selectedMatrix[
-                                          MealCellKey(day, slot)],
-                                      cycleId: snapshot.cycleId,
-                                      syncTarget: prefs.mealSyncTarget,
-                                    ),
-                                  ),
-                                DataCell(
-                                  Text(
-                                    CurrencyFormatter.format(
-                                      MealCalculator.computeSlotWeeklyTotal(
-                                        selectedMatrix,
-                                        slot,
-                                      ),
-                                      style: prefs.currencyFormat,
-                                    ),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          DataRow(
-                            color: WidgetStateProperty.all(
-                              AppColors.brandMint.withValues(alpha: 0.35),
-                            ),
-                            cells: [
-                              const DataCell(
-                                Text(
-                                  'Daily',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              for (var day = 1; day <= 7; day++)
-                                DataCell(
-                                  Text(
-                                    CurrencyFormatter.format(
-                                      MealCalculator.computeDayTotal(
-                                        selectedMatrix,
-                                        day,
-                                      ),
-                                      style: prefs.currencyFormat,
-                                    ),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ),
-                              DataCell(
-                                Text(
-                                  CurrencyFormatter.format(
-                                    templateWeeklyTotal,
-                                    style: prefs.currencyFormat,
-                                  ),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.brandDeepGreen,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               ),
               const SizedBox(height: 20),
 
-              // Weekly Cycle Mode Assignments
+              // Weekly Cycle Mode Assignments (with Days & Separate Meal-Wise)
               Text(
                 'Cycle Weekly Assignments',
                 style: Theme.of(context)
@@ -352,18 +187,28 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Assign a mode to each week. You can also override individual meals for a specific week without changing the base template.',
+                'Assign a mode to each week and expand to view daily meal-wise costs.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 10),
               for (var i = 0; i < snapshot.weeks.length; i++) ...[
-                _WeekAssignmentCard(
+                _ExpandableWeekCard(
                   week: snapshot.weeks[i],
+                  days: weekDaysList[i],
+                  weekDailyTotal: weekDailyTotals[i],
                   spanLabel: i < weekSpans.length
-                      ? '${spanFmt.format(weekSpans[i].startDate)} – ${spanFmt.format(weekSpans[i].endDate)}'
+                      ? '${spanFmt.format(weekSpans[i].startDate)} – ${spanFmt.format(weekSpans[i].endDate)} (${weekSpans[i].dayCount}d)'
                       : 'Week ${snapshot.weeks[i].weekIndex}',
                   modes: snapshot.modes,
                   currencyFormat: prefs.currencyFormat,
+                  isExpanded:
+                      _expandedWeeks[snapshot.weeks[i].assignmentId] ?? false,
+                  onToggleExpand: () {
+                    setState(() {
+                      final id = snapshot.weeks[i].assignmentId;
+                      _expandedWeeks[id] = !(_expandedWeeks[id] ?? false);
+                    });
+                  },
                   onModeChanged: (newModeId) {
                     ref.read(mealRepositoryProvider).assignWeekMode(
                           assignmentId: snapshot.weeks[i].assignmentId,
@@ -372,19 +217,252 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
                           syncTarget: prefs.mealSyncTarget,
                         );
                   },
-                  onEditWeekOverrides: () => _showWeekOverrideSheet(
-                    context: context,
-                    week: snapshot.weeks[i],
-                    cycleId: snapshot.cycleId,
-                    syncTarget: prefs.mealSyncTarget,
-                    currencyFormat: prefs.currencyFormat,
-                  ),
+                  onTapMealCell: (dayOfWeek, slot, currentAmt, isOverridden) async {
+                    final res = await _showMealCellModal(
+                      context: context,
+                      title:
+                          'Week ${snapshot.weeks[i].weekIndex} • ${MealCalculator.fullDayNames[dayOfWeek - 1]} ${slot.label}',
+                      subtitle:
+                          'Overrides Week ${snapshot.weeks[i].weekIndex} only without changing ${snapshot.weeks[i].modeName}.',
+                      initialAmount: currentAmt,
+                      allowResetToTemplate: isOverridden,
+                    );
+                    if (res == null) return;
+                    if (res.resetToTemplate) {
+                      await ref
+                          .read(mealRepositoryProvider)
+                          .clearWeekMealOverride(
+                            assignmentId: snapshot.weeks[i].assignmentId,
+                            dayOfWeek: dayOfWeek,
+                            slot: slot,
+                            cycleId: snapshot.cycleId,
+                            syncTarget: prefs.mealSyncTarget,
+                          );
+                    } else {
+                      await ref.read(mealRepositoryProvider).setWeekMealOverride(
+                            assignmentId: snapshot.weeks[i].assignmentId,
+                            dayOfWeek: dayOfWeek,
+                            slot: slot,
+                            amount: res.isSkipped ? null : res.amount,
+                            isSkipped: res.isSkipped,
+                            cycleId: snapshot.cycleId,
+                            syncTarget: prefs.mealSyncTarget,
+                          );
+                    }
+                  },
                 ),
                 const SizedBox(height: 10),
               ],
             ],
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _showModeTablePopup({
+    required BuildContext context,
+    required MealMode mode,
+    required int cycleId,
+    required CurrencyFormatStyle currencyFormat,
+    required MealSyncTarget syncTarget,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => Dialog(
+        insetPadding: const EdgeInsets.all(14),
+        child: Consumer(
+          builder: (ctx, dialogRef, _) {
+            final live = dialogRef.watch(cycleMealPlanProvider(cycleId)).valueOrNull;
+            final matrix = live?.templateByMode[mode.id] ?? const {};
+            final weeklyTotal = MealCalculator.computeTemplateWeeklyTotal(matrix);
+            final modeCount = live?.modes.length ?? 2;
+
+            return ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720, maxHeight: 540),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${mode.name} Meal Schedule',
+                                style: Theme.of(ctx)
+                                    .textTheme
+                                    .titleMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                              Text(
+                                'Weekly Total: ${CurrencyFormatter.format(weeklyTotal, style: currencyFormat)} • Tap any cell to edit',
+                                style: Theme.of(ctx).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!mode.isDefault && modeCount > 2)
+                          IconButton(
+                            tooltip: 'Delete custom mode',
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: AppColors.negativeRed,
+                            ),
+                            onPressed: () async {
+                              Navigator.pop(dialogCtx);
+                              await _confirmDeleteMode(
+                                context,
+                                mode,
+                                cycleId,
+                                syncTarget,
+                              );
+                            },
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(dialogCtx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: DataTable(
+                            headingRowColor: WidgetStateProperty.all(
+                              AppColors.brandDeepGreen.withValues(alpha: 0.08),
+                            ),
+                            columnSpacing: 16,
+                            columns: [
+                              const DataColumn(
+                                label: Text(
+                                  'Meal',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              for (final day in MealCalculator.shortDayNames)
+                                DataColumn(
+                                  numeric: true,
+                                  label: Text(
+                                    day,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              const DataColumn(
+                                numeric: true,
+                                label: Text(
+                                  'Total',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                            rows: [
+                              for (final slot in MealSlot.values)
+                                DataRow(
+                                  cells: [
+                                    DataCell(
+                                      Text(
+                                        slot.label,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    for (var day = 1; day <= 7; day++)
+                                      DataCell(
+                                        _MealCellChip(
+                                          amount:
+                                              matrix[MealCellKey(day, slot)],
+                                          currencyFormat: currencyFormat,
+                                        ),
+                                        onTap: () => _editTemplateCell(
+                                          context: ctx,
+                                          mode: mode,
+                                          dayOfWeek: day,
+                                          slot: slot,
+                                          currentAmount:
+                                              matrix[MealCellKey(day, slot)],
+                                          cycleId: cycleId,
+                                          syncTarget: syncTarget,
+                                        ),
+                                      ),
+                                    DataCell(
+                                      Text(
+                                        CurrencyFormatter.format(
+                                          MealCalculator.computeSlotWeeklyTotal(
+                                            matrix,
+                                            slot,
+                                          ),
+                                          style: currencyFormat,
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              DataRow(
+                                color: WidgetStateProperty.all(
+                                  AppColors.brandMint.withValues(alpha: 0.35),
+                                ),
+                                cells: [
+                                  const DataCell(
+                                    Text(
+                                      'Daily',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                  for (var day = 1; day <= 7; day++)
+                                    DataCell(
+                                      Text(
+                                        CurrencyFormatter.format(
+                                          MealCalculator.computeDayTotal(
+                                            matrix,
+                                            day,
+                                          ),
+                                          style: currencyFormat,
+                                        ),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                  DataCell(
+                                    Text(
+                                      CurrencyFormatter.format(
+                                        weeklyTotal,
+                                        style: currencyFormat,
+                                      ),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.brandDeepGreen,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -415,143 +493,6 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
           activeCycleId: cycleId,
           syncTarget: syncTarget,
         );
-  }
-
-  Future<void> _showWeekOverrideSheet({
-    required BuildContext context,
-    required WeeklyMealPlanSummary week,
-    required int cycleId,
-    required MealSyncTarget syncTarget,
-    required CurrencyFormatStyle currencyFormat,
-  }) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (ctx) => Consumer(
-        builder: (ctx, modalRef, _) {
-          final liveSnap =
-              modalRef.watch(cycleMealPlanProvider(cycleId)).valueOrNull;
-          final liveWeek = liveSnap?.weeks.firstWhere(
-                (w) => w.assignmentId == week.assignmentId,
-                orElse: () => week,
-              ) ??
-              week;
-
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Week ${liveWeek.weekIndex} Overrides (${liveWeek.modeName})',
-                              style: Theme.of(ctx)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            Text(
-                              'Tap a meal to override for Week ${liveWeek.weekIndex} only. Base template stays untouched.',
-                              style: Theme.of(ctx).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        CurrencyFormatter.format(
-                          liveWeek.effectiveTotal,
-                          style: currencyFormat,
-                        ),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.brandDeepGreen,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: DataTable(
-                      columnSpacing: 16,
-                      columns: [
-                        const DataColumn(label: Text('Meal')),
-                        for (final d in MealCalculator.shortDayNames)
-                          DataColumn(numeric: true, label: Text(d)),
-                      ],
-                      rows: [
-                        for (final slot in MealSlot.values)
-                          DataRow(
-                            cells: [
-                              DataCell(Text(slot.label)),
-                              for (var day = 1; day <= 7; day++)
-                                DataCell(
-                                  _MealCellChip(
-                                    amount: liveWeek
-                                        .effectiveCells[MealCellKey(day, slot)],
-                                    currencyFormat: currencyFormat,
-                                    highlighted: liveWeek.overrideKeys
-                                        .contains(MealCellKey(day, slot)),
-                                  ),
-                                  onTap: () async {
-                                    final key = MealCellKey(day, slot);
-                                    final isOverridden =
-                                        liveWeek.overrideKeys.contains(key);
-                                    final res = await _showMealCellModal(
-                                      context: ctx,
-                                      title:
-                                          'Week ${liveWeek.weekIndex} • ${MealCalculator.fullDayNames[day - 1]} ${slot.label}',
-                                      subtitle:
-                                          'Overrides this week only without changing ${liveWeek.modeName}.',
-                                      initialAmount:
-                                          liveWeek.effectiveCells[key],
-                                      allowResetToTemplate: isOverridden,
-                                    );
-                                    if (res == null) return;
-                                    if (res.resetToTemplate) {
-                                      await modalRef
-                                          .read(mealRepositoryProvider)
-                                          .clearWeekMealOverride(
-                                            assignmentId: liveWeek.assignmentId,
-                                            dayOfWeek: day,
-                                            slot: slot,
-                                            cycleId: cycleId,
-                                            syncTarget: syncTarget,
-                                          );
-                                    } else {
-                                      await modalRef
-                                          .read(mealRepositoryProvider)
-                                          .setWeekMealOverride(
-                                            assignmentId: liveWeek.assignmentId,
-                                            dayOfWeek: day,
-                                            slot: slot,
-                                            amount: res.amount,
-                                            isSkipped: res.isSkipped,
-                                            cycleId: cycleId,
-                                            syncTarget: syncTarget,
-                                          );
-                                    }
-                                  },
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
   }
 
   Future<_MealCellEditResult?> _showMealCellModal({
@@ -713,11 +654,10 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
     nameCtrl.dispose();
 
     if (created != null) {
-      final newId = await ref.read(mealRepositoryProvider).createMealMode(
+      await ref.read(mealRepositoryProvider).createMealMode(
             name: created.$1,
             copyFromModeId: created.$2,
           );
-      setState(() => _selectedModeId = newId);
     }
   }
 
@@ -755,7 +695,6 @@ class _MealPlannerScreenState extends ConsumerState<MealPlannerScreen> {
             activeCycleId: activeCycleId,
             syncTarget: syncTarget,
           );
-      setState(() => _selectedModeId = null);
     }
   }
 }
@@ -815,25 +754,51 @@ class _MealCellChip extends StatelessWidget {
   }
 }
 
-class _WeekAssignmentCard extends StatelessWidget {
-  const _WeekAssignmentCard({
+class _ExpandableWeekCard extends StatelessWidget {
+  const _ExpandableWeekCard({
     required this.week,
+    required this.days,
+    required this.weekDailyTotal,
     required this.spanLabel,
     required this.modes,
     required this.currencyFormat,
+    required this.isExpanded,
+    required this.onToggleExpand,
     required this.onModeChanged,
-    required this.onEditWeekOverrides,
+    required this.onTapMealCell,
   });
 
   final WeeklyMealPlanSummary week;
+  final List<DateTime> days;
+  final double weekDailyTotal;
   final String spanLabel;
   final List<MealMode> modes;
   final CurrencyFormatStyle currencyFormat;
+  final bool isExpanded;
+  final VoidCallback onToggleExpand;
   final ValueChanged<int> onModeChanged;
-  final VoidCallback onEditWeekOverrides;
+  final Future<void> Function(
+    int dayOfWeek,
+    MealSlot slot,
+    double? currentAmount,
+    bool isOverridden,
+  ) onTapMealCell;
 
   @override
   Widget build(BuildContext context) {
+    final dayDateFmt = DateFormat('EEE, d MMM');
+    double slotSum(MealSlot slot) {
+      var sum = 0.0;
+      for (final d in days) {
+        sum += week.effectiveCells[MealCellKey(d.weekday, slot)] ?? 0;
+      }
+      return sum;
+    }
+
+    final breakfastTotal = slotSum(MealSlot.breakfast);
+    final lunchTotal = slotSum(MealSlot.lunch);
+    final dinnerTotal = slotSum(MealSlot.dinner);
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -846,12 +811,37 @@ class _WeekAssignmentCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Week ${week.weekIndex}',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
+                      Row(
+                        children: [
+                          Text(
+                            'Week ${week.weekIndex}',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          if (week.overrideKeys.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.warningBgLight,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                '${week.overrideKeys.length} edited',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.warningAmber,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                       Text(
                         spanLabel,
@@ -862,7 +852,7 @@ class _WeekAssignmentCard extends StatelessWidget {
                 ),
                 Text(
                   CurrencyFormatter.format(
-                    week.effectiveTotal,
+                    weekDailyTotal,
                     style: currencyFormat,
                   ),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -899,20 +889,217 @@ class _WeekAssignmentCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
-                  onPressed: onEditWeekOverrides,
+                  onPressed: onToggleExpand,
                   icon: Icon(
-                    week.overrideKeys.isEmpty
-                        ? Icons.tune
-                        : Icons.edit_calendar,
-                    size: 16,
+                    isExpanded ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
                   ),
-                  label: Text(
-                    week.overrideKeys.isEmpty
-                        ? 'Override'
-                        : '${week.overrideKeys.length} edited',
-                  ),
+                  label: Text(isExpanded ? 'Hide Days' : 'Show Days'),
                 ),
               ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                _SlotMiniSummary(
+                  label: 'Breakfast',
+                  amount: breakfastTotal,
+                  currencyFormat: currencyFormat,
+                ),
+                const SizedBox(width: 8),
+                _SlotMiniSummary(
+                  label: 'Lunch',
+                  amount: lunchTotal,
+                  currencyFormat: currencyFormat,
+                ),
+                const SizedBox(width: 8),
+                _SlotMiniSummary(
+                  label: 'Dinner',
+                  amount: dinnerTotal,
+                  currencyFormat: currencyFormat,
+                ),
+              ],
+            ),
+            if (isExpanded) ...[
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 14,
+                  headingRowHeight: 36,
+                  dataRowMinHeight: 40,
+                  dataRowMaxHeight: 44,
+                  headingRowColor: WidgetStateProperty.all(
+                    AppColors.brandDeepGreen.withValues(alpha: 0.08),
+                  ),
+                  columns: const [
+                    DataColumn(
+                      label: Text(
+                        'Day',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DataColumn(
+                      numeric: true,
+                      label: Text(
+                        'Breakfast',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DataColumn(
+                      numeric: true,
+                      label: Text(
+                        'Lunch',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DataColumn(
+                      numeric: true,
+                      label: Text(
+                        'Dinner',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DataColumn(
+                      numeric: true,
+                      label: Text(
+                        'Day Total',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                  rows: [
+                    for (final dayDate in days) ...[
+                      () {
+                        final dow = dayDate.weekday;
+                        final bKey = MealCellKey(dow, MealSlot.breakfast);
+                        final lKey = MealCellKey(dow, MealSlot.lunch);
+                        final dKey = MealCellKey(dow, MealSlot.dinner);
+                        final bAmt = week.effectiveCells[bKey];
+                        final lAmt = week.effectiveCells[lKey];
+                        final dAmt = week.effectiveCells[dKey];
+                        final daySum = (bAmt ?? 0) + (lAmt ?? 0) + (dAmt ?? 0);
+                        return DataRow(
+                          cells: [
+                            DataCell(
+                              Text(
+                                dayDateFmt.format(dayDate),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            DataCell(
+                              _MealCellChip(
+                                amount: bAmt,
+                                currencyFormat: currencyFormat,
+                                highlighted: week.overrideKeys.contains(bKey),
+                              ),
+                              onTap: () => onTapMealCell(
+                                dow,
+                                MealSlot.breakfast,
+                                bAmt,
+                                week.overrideKeys.contains(bKey),
+                              ),
+                            ),
+                            DataCell(
+                              _MealCellChip(
+                                amount: lAmt,
+                                currencyFormat: currencyFormat,
+                                highlighted: week.overrideKeys.contains(lKey),
+                              ),
+                              onTap: () => onTapMealCell(
+                                dow,
+                                MealSlot.lunch,
+                                lAmt,
+                                week.overrideKeys.contains(lKey),
+                              ),
+                            ),
+                            DataCell(
+                              _MealCellChip(
+                                amount: dAmt,
+                                currencyFormat: currencyFormat,
+                                highlighted: week.overrideKeys.contains(dKey),
+                              ),
+                              onTap: () => onTapMealCell(
+                                dow,
+                                MealSlot.dinner,
+                                dAmt,
+                                week.overrideKeys.contains(dKey),
+                              ),
+                            ),
+                            DataCell(
+                              Text(
+                                CurrencyFormatter.format(
+                                  daySum,
+                                  style: currencyFormat,
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.brandDeepGreen,
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }(),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SlotMiniSummary extends StatelessWidget {
+  const _SlotMiniSummary({
+    required this.label,
+    required this.amount,
+    required this.currencyFormat,
+  });
+
+  final String label;
+  final double amount;
+  final CurrencyFormatStyle currencyFormat;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Theme.of(context)
+              .colorScheme
+              .surfaceContainerHighest
+              .withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .onSurface
+                        .withValues(alpha: 0.65),
+                  ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              CurrencyFormatter.format(amount, style: currencyFormat),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
