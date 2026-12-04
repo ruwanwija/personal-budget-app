@@ -359,6 +359,7 @@ class _NextMonthPlannerScreenState
                             child: DropdownButtonFormField<BudgetCategoryType>(
                               initialValue: _addCategory,
                               isDense: true,
+                              isExpanded: true,
                               decoration: const InputDecoration(
                                 labelText: 'Category',
                               ),
@@ -366,7 +367,10 @@ class _NextMonthPlannerScreenState
                                   .map(
                                     (t) => DropdownMenuItem(
                                       value: t,
-                                      child: Text(t.defaultTitle),
+                                      child: Text(
+                                        t.defaultTitle,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
                                   )
                                   .toList(),

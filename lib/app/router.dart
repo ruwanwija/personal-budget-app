@@ -188,7 +188,10 @@ class _AppShellScaffold extends StatelessWidget {
                   NavigationRailDestination(
                     icon: Icon(item.icon),
                     selectedIcon: Icon(item.selectedIcon),
-                    label: Text(item.label),
+                    label: Text(
+                      item.label,
+                      key: Key('nav_tab_${item.label}'),
+                    ),
                   ),
               ],
             ),
@@ -250,6 +253,7 @@ class _CompactBottomNavItem extends StatelessWidget {
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.62);
 
     return InkWell(
+      key: Key('nav_tab_${item.label}'),
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Container(

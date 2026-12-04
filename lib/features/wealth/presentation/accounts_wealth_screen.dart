@@ -49,13 +49,15 @@ class _AccountsWealthScreenState extends ConsumerState<AccountsWealthScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           // Top Summary Strip
-          GridView.count(
-            crossAxisCount: MediaQuery.of(context).size.width > 700 ? 4 : 2,
+          GridView(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: MediaQuery.of(context).size.width > 700 ? 4 : 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              mainAxisExtent: 96,
+            ),
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 2.0,
             children: [
               _WealthMetricCard(
                 label: 'Total Savings & FDs',

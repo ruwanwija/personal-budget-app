@@ -34,6 +34,9 @@ class MealRepository {
   }
 
   Stream<CycleMealPlanSnapshot> watchCycleMealPlan(int cycleId) {
+    final cycleStream = (_db.select(_db.budgetCycles)
+          ..where((c) => c.id.equals(cycleId)))
+        .watchSingleOrNull();
     final modesStream = watchMealModes();
     final scheduleStream = _db.select(_db.mealScheduleEntries).watch();
     final assignmentsStream = (_db.select(_db.weeklyModeAssignments)
@@ -46,7 +49,8 @@ class MealRepository {
         .watch();
     final subsStream = _db.select(_db.subsections).watch();
 
-    return Rx.combineLatest6(
+    return Rx.combineLatest7(
+      cycleStream,
       modesStream,
       scheduleStream,
       assignmentsStream,
@@ -54,6 +58,7 @@ class MealRepository {
       catsStream,
       subsStream,
       (
+        BudgetCycle? cycle,
         List<MealMode> modes,
         List<MealScheduleEntry> entries,
         List<WeeklyModeAssignment> assignments,
@@ -106,9 +111,14 @@ class MealRepository {
           );
         }).toList();
 
-        final monthlyTotal = MealCalculator.computeCycleFoodTotal(
-          weeks.map((w) => w.effectiveTotal).toList(),
-        );
+        final monthlyTotal = cycle == null
+            ? MealCalculator.computeCycleFoodTotal(
+                weeks.map((w) => w.effectiveTotal).toList(),
+              )
+            : _computeSpanAwareMonthlyTotal(
+                cycle: cycle,
+                weeks: weeks,
+              );
 
         final catIds = cats.map((c) => c.id).toSet();
         int? foodSubId;
@@ -129,6 +139,54 @@ class MealRepository {
         );
       },
     );
+  }
+
+  /// Sums meal costs across the exact calendar days inside each cycle week span
+  /// so partial final weeks match the synced Food subsection amount exactly.
+  double _computeSpanAwareMonthlyTotal({
+    required BudgetCycle cycle,
+    required List<WeeklyMealPlanSummary> weeks,
+  }) {
+    final window = CycleWindow(
+      startDate: cycle.startDate,
+      endDate: cycle.endDate,
+      configuredStartDay: cycle.configuredStartDay,
+    );
+    final weekSpans = CycleDateCalculator.splitIntoWeeks(window);
+    final sortedWeeks = [...weeks]
+      ..sort((a, b) => a.weekIndex.compareTo(b.weekIndex));
+
+    double total = 0.0;
+    for (var idx = 0; idx < sortedWeeks.length; idx++) {
+      final w = sortedWeeks[idx];
+      if (w.overrideTotal != null) {
+        total += w.overrideTotal!;
+      } else if (idx < weekSpans.length) {
+        final span = weekSpans[idx];
+        var cur = DateTime(
+          span.startDate.year,
+          span.startDate.month,
+          span.startDate.day,
+        );
+        final end = DateTime(
+          span.endDate.year,
+          span.endDate.month,
+          span.endDate.day,
+        );
+        var guard = 0;
+        while (!cur.isAfter(end) && guard < 14) {
+          total += MealCalculator.computeDayTotal(
+            w.effectiveCells,
+            cur.weekday,
+          );
+          cur = cur.add(const Duration(days: 1));
+          guard++;
+        }
+      } else {
+        total += w.effectiveTotal;
+      }
+    }
+    return total;
   }
 
   Future<int> createMealMode({

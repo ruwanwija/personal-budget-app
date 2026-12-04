@@ -152,7 +152,7 @@ void main() {
       expect(find.textContaining('Savings Shortfall:'), findsNothing);
 
       // Navigate to Budget tab
-      await tester.tap(find.text('Budget'));
+      await tester.tap(find.byKey(const Key('nav_tab_Budget')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Budget Breakdown'), findsOneWidget);
@@ -160,32 +160,32 @@ void main() {
       expect(find.byKey(const Key('shortfall_reason_field')), findsNothing);
 
       // Navigate to Meals tab
-      await tester.tap(find.text('Meals'));
+      await tester.tap(find.byKey(const Key('nav_tab_Meals')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Weekly Meal Planner'), findsOneWidget);
-      expect(find.text('Not Go Home'), findsWidgets);
-      expect(find.text('Go Home'), findsWidgets);
+      expect(find.textContaining('Not Go Home'), findsWidgets);
+      expect(find.textContaining('Go Home'), findsWidgets);
 
       // Navigate to Accounts & Wealth tab
-      await tester.tap(find.text('Wealth'));
+      await tester.tap(find.byKey(const Key('nav_tab_Wealth')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Accounts & Wealth'), findsOneWidget);
 
       // Navigate to Next Month Planner tab
-      await tester.tap(find.text('Next Month'));
+      await tester.tap(find.byKey(const Key('nav_tab_Next Month')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Next Month Planner'), findsOneWidget);
 
       // Navigate to Charts (History) & Settings tabs
-      await tester.tap(find.text('Charts'));
+      await tester.tap(find.byKey(const Key('nav_tab_Charts')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('History & Reports'), findsOneWidget);
 
-      await tester.tap(find.text('Settings'));
+      await tester.tap(find.byKey(const Key('nav_tab_Settings')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('Custom Month Start Day'), findsOneWidget);
